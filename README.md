@@ -11,6 +11,8 @@ Currently supported PDO Postgresql/MySQL.
 Installation
 ------------
 
+**WARNING:** `:IS_RAW` inserts the provided expression into SQL without quoting or parameter binding. Use `:IS_RAW` only with trusted, static SQL expressions (for example, known SQL functions or compile-time constants). Do NOT pass user input into raw expressions — this will lead to SQL injection vulnerabilities.
+
 Install from composer:
 
 ```bash
@@ -26,10 +28,127 @@ wget -O composer.json https://raw.githubusercontent.com/eltaline/bulk/master/com
 composer install
 ```
 
+Using this fork via Composer (VCS)
+--------------------------------
+
+This repository is a fork of https://github.com/eltaline/bulk.
+
+If you want to use this fork directly from another project (for example to get fixes or custom changes not published on Packagist), you can add it as a VCS repository in your project's `composer.json`. Example:
+
+```json
+{
+  "repositories": [
+    {
+      "type": "vcs",
+      "url": "https://github.com/SanichDev/bulk"
+    }
+  ],
+  "require": {
+    "eltaline/bulk": "2.0.0"
+  }
+}
+```
+
+Notes:
+- The package name remains `eltaline/bulk` (as defined in the package metadata). Using the `repositories` entry instructs Composer to fetch the package from the fork URL instead of Packagist.
+- Make sure to pin a specific version or commit (for example `"eltaline/bulk": "2.0.0"` or `"eltaline/bulk": "dev-main#<commit>"`) to guarantee repeatable installs.
+
+Install the released version (v2.0.0)
+------------------------------------
+
+This repository contains the release `v2.0.0`. You can require the released version directly with Composer:
+
+```bash
+composer require eltaline/bulk:2.0.0
+```
+
+If you are using the fork (https://github.com/SanichDev/bulk) instead of Packagist, add the `repositories` entry as shown above and then require the version:
+
+```json
+{
+  "repositories": [
+    { "type": "vcs", "url": "https://github.com/SanichDev/bulk" }
+  ],
+  "require": {
+    "eltaline/bulk": "2.0.0"
+  }
+}
+```
+
+Release information
+-------------------
+
+Release v2.0.0 is available at: https://github.com/SanichDev/bulk/releases/tag/v2.0.0
+
 Requirements
 ------------
 
-This library requires PHP 7.1 or later.
+This library requires PHP 8.0 or later.
+
+Safe PDO initialization
+-----------------------
+
+Always enable exceptions and disable emulated prepares when possible. Example:
+
+```php
+$pdo = new PDO('pgsql:host=localhost;dbname=test', 'user', 'pass');
+$pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+$pdo->setAttribute(PDO::ATTR_EMULATE_PREPARES, false);
+```
+
+Recommended operations per query
+--------------------------------
+
+You can compute a safe upper bound for `operationsPerQuery` using the provided helper:
+
+```php
+use PDOBulk\Db\BulkDB;
+
+$columns = 10; // number of columns in your insert
+$recommended = BulkDB::recommendedOperations($columns);
+echo "Recommended max operations per query for {$columns} columns: {$recommended}\n";
+```
+
+This uses the PDO parameter limit (65535) to compute `floor(65535 / $columns`)`.
+
+Concrete example for your table
+--------------------------------
+
+Suppose your table `users` has these columns used for insert:
+
+```sql
+id, name, class, age, height, weight
+```
+
+That is 6 columns per row. The theoretical maximum operations per query is:
+
+```
+floor(65535 / 6) = 10922
+```
+
+So BulkDB::recommendedOperations(6) will return `10922`. In practice you should use a safer value because of:
+
+- MySQL `max_allowed_packet` — a very large multi-row INSERT can exceed server packet size.
+- PHP memory_limit and driver memory usage during prepare/execute.
+- Network and server timeouts; very large statements may be slower and more fragile.
+
+Recommended practical approach:
+
+1. Compute the theoretical maximum with `BulkDB::recommendedOperations($columns)`.
+2. Choose a conservative cap (for example 1000 or 2000) and test in your environment.
+3. Monitor memory, packet size and execution time; increase only when safe.
+
+Example code:
+
+```php
+use PDOBulk\Db\BulkDB;
+
+$columns = 6;
+$theoretical = BulkDB::recommendedOperations($columns); // 10922
+$practical = min($theoretical, 1000); // choose 1000 as a safe starting point
+
+$ins = new PDOBulk\Db\PSLIns($pdo, $practical, 'users', ['id','name','class','age','height','weight']);
+```
 
 Package overview
 ----------------
@@ -50,7 +169,7 @@ Create table for testing in PostgreSQL/MySQL.
 CREATE TABLE tablename (id integer NOT NULL, name varchar(128), class varchar(128), age integer, height integer, weight integer, PRIMARY KEY(id,name));
 ```
 
-### Description important fucntions
+### Description important functions
 
 **Flush function is important, and need to be used everywhere at the end of work with queue. Do write last queue buffer and reset queue buffer.**
 
@@ -565,8 +684,10 @@ Recommended use this library with 100-1000 queries per bulk query insertions.
 - PHP's [memory_limit]
 - MySQL's [max_allowed_packet]
 - PDO also has a limit of 65535 query parameters per statement,
-  effectively limiting the number of operations per query to `floor(65535 / number of columns)`.
+  effectively limiting the number of operations per query to `floor(65535 / number_of_columns)`.
 
-Maximum 65535 query parameters is allowed. Ex. 65535 / 10 columns ~= 10922 (is max queries per 1 bulk query).
+Example: if you insert 10 columns per row, the theoretical maximum operations per query is `floor(65535 / 10) = 6553`. Practical limits (memory, driver and server settings such as `max_allowed_packet`) can make the practical limit lower — test with your environment.
+
+Note on RETURNING for MySQL/MariaDB: `RETURNING` is supported by PostgreSQL. MySQL historically did not support `RETURNING` for INSERT/DELETE/UPDATE; some newer MySQL/MariaDB versions may provide partial support. The `MSL*` classes that append `RETURNING` or use `AS new` for `ON DUPLICATE KEY UPDATE` may not work on older MySQL servers. If you rely on `RETURNING` with MySQL, verify your server version (MySQL >= 8.0.19 / recent MariaDB) and test in your environment.
 
 ### END

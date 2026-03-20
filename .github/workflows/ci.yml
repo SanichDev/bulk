@@ -2,32 +2,45 @@ name: CI
 
 on:
   push:
-    branches: [master]
+    branches: [ master ]
   pull_request:
-    branches: [master]
+    branches: [ master ]
 
 jobs:
   test:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        php-version: ['8.0', '8.1', '8.2', '8.3', '8.4']
+        php-version: [ '8.0', '8.1', '8.2', '8.3', '8.4', '8.5' ]
 
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
       - name: Setup PHP
         uses: shivammathur/setup-php@v2
         with:
           php-version: ${{ matrix.php-version }}
-          extensions: pdo, pdo_sqlite
+          extensions: pdo, pdo_sqlite, pdo_mysql
+
+      - name: Cache Composer
+        uses: actions/cache@v4
+        with:
+          path: ~/.composer/cache
+          key: ${{ runner.os }}-composer-${{ hashFiles('**/composer.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-composer-
 
       - name: Install dependencies
-        run: composer install --no-progress
+        run: composer install --no-progress --no-interaction --prefer-dist
+
+      - name: PHP syntax check
+        run: |
+          find src tests -name '*.php' -print0 | xargs -0 -n1 php -l
 
       - name: Run PHPStan
-        run: vendor/bin/phpstan analyse
-        if: matrix.php-version == '8.4'
+        if: matrix.php-version == '8.5'
+        run: ./vendor/bin/phpstan analyse -c phpstan.neon src tests
 
-      - name: Run tests
-        run: vendor/bin/phpunit
+      - name: Run PHPUnit
+        run: ./vendor/bin/phpunit --configuration phpunit.xml.dist --colors=always

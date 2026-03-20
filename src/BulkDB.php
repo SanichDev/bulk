@@ -77,8 +77,8 @@ abstract class BulkDB
 
 	if ($enumFields >= 1) {
 
-	    $regpat = '/[\+\-\*\/\|]/';
-	    $delims = '\+\-\*\/\|';
+		$regpat = '/[+\-*\/|]/';
+		$delims = '+-*\/|';
 
 	    if ($this instanceof PSLInsUpd) {
 
@@ -98,70 +98,71 @@ abstract class BulkDB
 
 	    $ufields = [];
 
-	    foreach ($efields as $efield) {
+			foreach ($efields as $efield) {
 
-		if (preg_match($regpat, $efield)) {
+				if (preg_match($regpat, $efield)) {
 
-		    $earray = preg_split('/([' . $delims . '])/', $efield, -1, PREG_SPLIT_DELIM_CAPTURE);
+					$earray = preg_split('/([' . preg_quote($delims, '/') . '])/', $efield, -1, PREG_SPLIT_DELIM_CAPTURE);
 
-		    $efs = $this->addQuotes($earray[0]);
-		    $ese = $this->addQuotes($earray[2]);
+					// Basic validation: expect at least left operand, operator and right operand
+					if (count($earray) < 3 || !isset($earray[0]) || !isset($earray[1]) || !isset($earray[2])) {
+						throw new \InvalidArgumentException('Invalid format for efields element: ' . $efield);
+					}
 
-		    $eop = $earray[1];
+					$efs = $this->addQuotes($earray[0]);
+					$ese = $this->addQuotes($earray[2]);
 
-		    if ($eop === '+') {
+					$eop = $earray[1];
 
-			$fill = $efs . ' = ' . $iname . $efs . $ename . ' + ' . $table . '.' . $ese;
-			$ufields[] = $fill;
-			continue;
+					if ($eop === '+') {
 
-		    } elseif ($eop === '-') {
+						$fill = $efs . ' = ' . $iname . $efs . $ename . ' + ' . $table . '.' . $ese;
+						$ufields[] = $fill;
+						continue;
 
-			$fill = $efs . ' = ' . $iname . $efs . $ename . ' - ' . $table . '.' . $ese;
-			$ufields[] = $fill;
-			continue;
+					} elseif ($eop === '-') {
 
-		    } elseif ($eop === '*') {
+						$fill = $efs . ' = ' . $iname . $efs . $ename . ' - ' . $table . '.' . $ese;
+						$ufields[] = $fill;
+						continue;
 
-			$fill = $efs . ' = ' . $iname . $efs . $ename . ' * ' . $table . '.' . $ese;
-			$ufields[] = $fill;
-			continue;
+					} elseif ($eop === '*') {
 
-		    } elseif ($eop === '/') {
+						$fill = $efs . ' = ' . $iname . $efs . $ename . ' * ' . $table . '.' . $ese;
+						$ufields[] = $fill;
+						continue;
 
-			$fill = $efs . ' = ' . $iname . $efs . $ename . ' / ' . $table . '.' . $ese;
-			$ufields[] = $fill;
-			continue;
+					} elseif ($eop === '/') {
 
-		    } elseif ($eop === '|') {
+						$fill = $efs . ' = ' . $iname . $efs . $ename . ' / ' . $table . '.' . $ese;
+						$ufields[] = $fill;
+						continue;
 
-			$edl = $earray[4] ?? null;
+					} elseif ($eop === '|') {
 
-			if (!is_null($edl)) {
+						// for concatenation expect structure like: left | right | delimiter
+						if (count($earray) < 5 || !isset($earray[4]) || $earray[4] === '') {
+							throw new \InvalidArgumentException('The concatenation delimiter can not be empty and must be present for operator | in: ' . $efield);
+						}
 
-			    $edl = str_replace("'", "''", $edl);
-			    $fill = $efs . ' = CONCAT_WS(\'' . $edl . '\', ' . $iname . $efs . $ename . ', ' . $table . '.' . $ese . ')';
-			    $ufields[] = $fill;
-			    continue;
+						$edl = $earray[4];
+						$edl = str_replace("'", "''", $edl);
+						$fill = $efs . ' = CONCAT_WS(\'' . $edl . '\', ' . $iname . $efs . $ename . ', ' . $table . '.' . $ese . ')';
+						$ufields[] = $fill;
+						continue;
 
-			} else {
+					} else {
 
-			    throw new \InvalidArgumentException('The concatenation delimiter can not be empty and need to be legal same delimiter \';\'');
+						throw new \InvalidArgumentException('Mode not supported: ' . $eop);
+
+					}
+
+				}
+
+				$fill = $this->addQuotes($efield) . " = {$iname}" . $this->addQuotes($efield) . "{$ename}";
+				$ufields[] = $fill;
 
 			}
-
-		    } else {
-
-			throw new \InvalidArgumentException('Mode not supported');
-
-		    }
-
-		}
-
-		$fill = $this->addQuotes($efield) . " = {$iname}" . $this->addQuotes($efield) . "{$ename}";
-		$ufields[] = $fill;
-
-	    }
 
 	    $this->ufields = $ufields;
 
@@ -173,14 +174,15 @@ abstract class BulkDB
 
 	if (!empty($style)) {
 
-	    $regpat = '/[\|]/';
-	    $delims = '\|';
+		$regpat = '/[|]/';
+		$delims = '|';
 
-	    foreach ($style as $setting) {
 
-		if (preg_match($regpat, $setting)) {
+			foreach ($style as $setting) {
 
-		    $sarray = preg_split('/([' . $delims . '])/', $setting);
+				if (preg_match($regpat, $setting)) {
+
+					$sarray = preg_split('/([' . preg_quote($delims, '/') . '])/', $setting);
 
 		    if (!empty($sarray[0])) $this->fstyle = $sarray[0];
 		    if (!empty($sarray[1])) $this->sstyle = $sarray[1];
@@ -202,8 +204,17 @@ abstract class BulkDB
 
     }
 
-    public function queue(...$ivalues): array|bool
-    {
+	/**
+	 * Add values to the internal buffer. When the buffer reaches
+	 * operationsPerQuery the batch is executed.
+	 *
+	 * @param mixed ...$ivalues
+	 * @return array|bool array when RETURNING result exists, true on successful write without RETURNING, false if not flushed yet
+	 * @throws \InvalidArgumentException on invalid values count
+	 * @throws \PDOException on database execution errors (will rethrow)
+	 */
+	public function queue(...$ivalues): array|bool
+	{
 
 	$icount = count($ivalues);
 
@@ -218,36 +229,58 @@ abstract class BulkDB
 	$this->ibufferSize++;
 	$this->totalOperations++;
 
-	if ($this->ibufferSize !== $this->operationsPerQuery) {
-	    return false;
-	}
+		if ($this->ibufferSize !== $this->operationsPerQuery) {
+			return false;
+		}
 
-	$statement = $this->preparedStatement;
-	$statement->execute($this->ibuffer);
+		$statement = $this->preparedStatement;
 
-	$result = null;
+		// Preserve current batch size for rollback on error
+		$batchSize = $this->ibufferSize;
 
-	if ((!empty($this->fstyle)) && (empty($this->sstyle))) {
-	    $result = $statement->fetchAll(constant($this->fstyle));
-	} elseif ((!empty($this->fstyle)) && (!empty($this->sstyle))) {
-	    $result = $statement->fetchAll(constant($this->fstyle)|constant($this->sstyle));
-	}
+		try {
+			$statement->execute($this->ibuffer);
 
-	$this->affectedRows += $statement->rowCount();
+			$result = null;
 
-	$this->ibuffer = [];
-	$this->ibufferSize = 0;
+			if ((!empty($this->fstyle)) && (empty($this->sstyle))) {
+				$result = $statement->fetchAll(constant($this->fstyle));
+			} elseif ((!empty($this->fstyle)) && (!empty($this->sstyle))) {
+				$result = $statement->fetchAll(constant($this->fstyle)|constant($this->sstyle));
+			}
 
-	if (!empty($result)) {
-	    return $result;
-	} else {
-	    return true;
-	}
+			$this->affectedRows += $statement->rowCount();
+
+			$this->ibuffer = [];
+			$this->ibufferSize = 0;
+
+			if (!empty($result)) {
+				return $result;
+			} else {
+				return true;
+			}
+
+		} catch (\Throwable $e) {
+			// Rollback counters related to this failed batch
+			$this->totalOperations -= $batchSize;
+			if ($this->totalOperations < 0) $this->totalOperations = 0;
+			$this->ibuffer = [];
+			$this->ibufferSize = 0;
+			throw $e;
+		}
 
     }
 
-    public function queuearray(array $ivalues = []): array|bool
-    {
+	/**
+	 * Same as queue but accepts an array of values for a single record.
+	 *
+	 * @param array $ivalues
+	 * @return array|bool
+	 * @throws \InvalidArgumentException
+	 * @throws \PDOException
+	 */
+	public function queuearray(array $ivalues = []): array|bool
+	{
 
 	$icount = count($ivalues);
 
@@ -262,63 +295,87 @@ abstract class BulkDB
 	$this->ibufferSize++;
 	$this->totalOperations++;
 
-	if ($this->ibufferSize !== $this->operationsPerQuery) {
-	    return false;
-	}
+		if ($this->ibufferSize !== $this->operationsPerQuery) {
+			return false;
+		}
 
-	$statement = $this->preparedStatement;
-	$statement->execute($this->ibuffer);
+		$statement = $this->preparedStatement;
+		$batchSize = $this->ibufferSize;
 
-	$result = null;
+		try {
+			$statement->execute($this->ibuffer);
 
-	if ((!empty($this->fstyle)) && (empty($this->sstyle))) {
-	    $result = $statement->fetchAll(constant($this->fstyle));
-	} elseif ((!empty($this->fstyle)) && (!empty($this->sstyle))) {
-	    $result = $statement->fetchAll(constant($this->fstyle)|constant($this->sstyle));
-	}
+			$result = null;
 
-	$this->affectedRows += $statement->rowCount();
+			if ((!empty($this->fstyle)) && (empty($this->sstyle))) {
+				$result = $statement->fetchAll(constant($this->fstyle));
+			} elseif ((!empty($this->fstyle)) && (!empty($this->sstyle))) {
+				$result = $statement->fetchAll(constant($this->fstyle)|constant($this->sstyle));
+			}
 
-	$this->ibuffer = [];
-	$this->ibufferSize = 0;
+			$this->affectedRows += $statement->rowCount();
 
-	if (!empty($result)) {
-	    return $result;
-	} else {
-	    return true;
-	}
+			$this->ibuffer = [];
+			$this->ibufferSize = 0;
+
+			if (!empty($result)) {
+				return $result;
+			} else {
+				return true;
+			}
+
+		} catch (\Throwable $e) {
+			$this->totalOperations -= $batchSize;
+			if ($this->totalOperations < 0) $this->totalOperations = 0;
+			$this->ibuffer = [];
+			$this->ibufferSize = 0;
+			throw $e;
+		}
 
     }
 
     public function flush(): ?array
     {
 
-	if ($this->ibufferSize === 0) {
-	    return null;
-	}
+		if ($this->ibufferSize === 0) {
+			return null;
+		}
 
-	$query = $this->getQuery($this->ibufferSize);
-	$statement = $this->pdo->prepare($query);
-	$statement->execute($this->ibuffer);
+		$query = $this->getQuery($this->ibufferSize);
+		$statement = $this->pdo->prepare($query);
 
-	$result = null;
+		$batchSize = $this->ibufferSize;
 
-	if ((!empty($this->fstyle)) && (empty($this->sstyle))) {
-	    $result = $statement->fetchAll(constant($this->fstyle));
-	} elseif ((!empty($this->fstyle)) && (!empty($this->sstyle))) {
-	    $result = $statement->fetchAll(constant($this->fstyle)|constant($this->sstyle));
-	}
+		try {
+			$statement->execute($this->ibuffer);
 
-	$this->affectedRows += $statement->rowCount();
+			$result = null;
 
-	$this->ibuffer = [];
-	$this->ibufferSize = 0;
+			if ((!empty($this->fstyle)) && (empty($this->sstyle))) {
+				$result = $statement->fetchAll(constant($this->fstyle));
+			} elseif ((!empty($this->fstyle)) && (!empty($this->sstyle))) {
+				$result = $statement->fetchAll(constant($this->fstyle)|constant($this->sstyle));
+			}
 
-	if (!empty($result)) {
-	    return $result;
-	}
+			$this->affectedRows += $statement->rowCount();
 
-	return null;
+			$this->ibuffer = [];
+			$this->ibufferSize = 0;
+
+			if (!empty($result)) {
+				return $result;
+			}
+
+			return null;
+
+		} catch (\Throwable $e) {
+			// Rollback totalOperations for this failed batch
+			$this->totalOperations -= $batchSize;
+			if ($this->totalOperations < 0) $this->totalOperations = 0;
+			$this->ibuffer = [];
+			$this->ibufferSize = 0;
+			throw $e;
+		}
 
     }
 
@@ -375,17 +432,40 @@ abstract class BulkDB
 
     }
 
+	/**
+	 * Рассчитать максимально безопасное количество операций за один bulk-запрос
+	 * исходя из ограничения PDO на число параметров (65535).
+	 * Возвращает floor(65535 / $columns).
+	 *
+	 * @param int $columns Количество колонок/параметров в одной записи
+	 * @return int Рекомендуемое максимальное значение operationsPerQuery
+	 * @throws \InvalidArgumentException если $columns < 1
+	 */
+	public static function recommendedOperations(int $columns): int
+	{
+		if ($columns < 1) {
+			throw new \InvalidArgumentException('Columns must be 1 or greater');
+		}
+
+		// PDO limit for bound parameters per statement
+		$pdoLimit = 65535;
+
+		return intdiv($pdoLimit, $columns);
+	}
+
     protected function addQuotes(string $field): string
     {
 
-	if (str_contains($field, ':IS_RAW')) {
-	    return str_replace(':IS_RAW', '', $field);
-	}
+		// Special suffix :IS_RAW allows passing raw SQL expressions.
+		// WARNING: raw expressions are inserted without quoting and MUST be trusted/static.
+		if (str_contains($field, ':IS_RAW')) {
+			return str_replace(':IS_RAW', '', $field);
+		}
 
-	$q = $this->getQuoteChar();
-	$escaped = str_replace($q, $q . $q, $field);
+		$q = $this->getQuoteChar();
+		$escaped = str_replace($q, $q . $q, $field);
 
-	return $q . $escaped . $q;
+		return $q . $escaped . $q;
 
     }
 
