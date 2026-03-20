@@ -7,6 +7,11 @@ namespace PDOBulk\Db;
 class MSLInsNth extends BulkDB
 {
 
+    protected function getQuoteChar(): string
+    {
+	return '`';
+    }
+
     protected function getQuery(int $numRecords) : string
     {
 
@@ -15,19 +20,12 @@ class MSLInsNth extends BulkDB
 
 	$ivalues = implode(', ', array_fill(0, $this->inumFields, '?'));
 
-	if (empty($rfields)) {
-
-	    $endquery = '';
-
-	} elseif (!empty($rfields)) {
-
-	    $endquery = ' RETURNING ' . $rfields . '';
-
-	}
-
-	$query  = 'INSERT IGNORE INTO ' . $this->table . ' (' . $ifields . ') VALUES (' . $ivalues . ')';
+	$query = 'INSERT IGNORE INTO ' . $this->table . ' (' . $ifields . ') VALUES (' . $ivalues . ')';
 	$query .= str_repeat(', (' . $ivalues . ')', $numRecords - 1);
-        $query = ''. $query . '' . $endquery . '';
+
+	if (!empty($rfields)) {
+	    $query .= ' RETURNING ' . $rfields;
+	}
 
 	return $query;
 

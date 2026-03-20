@@ -18,6 +18,9 @@ abstract class BulkDB
     protected $rfields = [];
     protected $style = [];
 
+    protected $fstyle = '';
+    protected $sstyle = '';
+
     protected $inumFields;
     protected $cnumFields;
     protected $enumFields;
@@ -34,21 +37,11 @@ abstract class BulkDB
 
     private $affectedRows = 0;
 
-    private $result;
-
-    private $ccl;
-
     public function __construct(\PDO $pdo, int $operationsPerQuery, string $table, array $ifields = [], array $cfields = [], array $efields = [], array $rfields = [], array $style = [])
     {
 
-	$this->ccl = get_class($this);
-
-	if (($operationsPerQuery < 1) || (!is_int($operationsPerQuery))) {
-	    throw new \InvalidArgumentException('The number of operations per query must be 1 or more and need to be integer');
-	}
-
-	if (!is_string($table)) {
-	    throw new \InvalidArgumentException('The table name need to be string');
+	if ($operationsPerQuery < 1) {
+	    throw new \InvalidArgumentException('The number of operations per query must be 1 or more');
 	}
 
 	$table = $this->addQuotes($table);
@@ -87,21 +80,23 @@ abstract class BulkDB
 	    $regpat = '/[\+\-\*\/\|]/';
 	    $delims = '\+\-\*\/\|';
 
-	    if ($this->ccl === 'PDOBulk\Db\PSLInsUpd') {
+	    if ($this instanceof PSLInsUpd) {
 
 		$iname = 'EXCLUDED.';
 		$ename = '';
 
-	    } elseif ($this->ccl === 'PDOBulk\Db\MSLInsUpd') {
+	    } elseif ($this instanceof MSLInsUpd) {
 
-		$iname = 'VALUES(';
-		$ename = ')';
+		$iname = 'new.';
+		$ename = '';
 
 	    } else {
 
 		throw new \InvalidArgumentException('Class not supported');
 
 	    }
+
+	    $ufields = [];
 
 	    foreach ($efields as $efield) {
 
@@ -116,25 +111,25 @@ abstract class BulkDB
 
 		    if ($eop === '+') {
 
-			$fill = '' . $efs . ' = ' . $iname . '' . $efs . '' . $ename . ' + ' . $table . '.' . $ese . '';
+			$fill = $efs . ' = ' . $iname . $efs . $ename . ' + ' . $table . '.' . $ese;
 			$ufields[] = $fill;
 			continue;
 
 		    } elseif ($eop === '-') {
 
-			$fill = '' . $efs . ' = ' . $iname . '' . $efs . '' . $ename . ' - ' . $table . '.' . $ese . '';
+			$fill = $efs . ' = ' . $iname . $efs . $ename . ' - ' . $table . '.' . $ese;
 			$ufields[] = $fill;
 			continue;
 
 		    } elseif ($eop === '*') {
 
-			$fill = '' . $efs . ' = ' . $iname . '' . $efs . '' . $ename . ' * ' . $table . '.' . $ese . '';
+			$fill = $efs . ' = ' . $iname . $efs . $ename . ' * ' . $table . '.' . $ese;
 			$ufields[] = $fill;
 			continue;
 
 		    } elseif ($eop === '/') {
 
-			$fill = '' . $efs . ' = ' . $iname . '' . $efs . '' . $ename . ' / ' . $table . '.' . $ese . '';
+			$fill = $efs . ' = ' . $iname . $efs . $ename . ' / ' . $table . '.' . $ese;
 			$ufields[] = $fill;
 			continue;
 
@@ -144,7 +139,8 @@ abstract class BulkDB
 
 			if (!is_null($edl)) {
 
-			    $fill = '' . $efs . ' = CONCAT_WS(\'' . $edl . '\', ' . $iname . '' . $efs . '' . $ename . ', ' . $table . '.' . $ese . ')';
+			    $edl = str_replace("'", "''", $edl);
+			    $fill = $efs . ' = CONCAT_WS(\'' . $edl . '\', ' . $iname . $efs . $ename . ', ' . $table . '.' . $ese . ')';
 			    $ufields[] = $fill;
 			    continue;
 
@@ -206,7 +202,7 @@ abstract class BulkDB
 
     }
 
-    public function queue(...$ivalues)
+    public function queue(...$ivalues): array|bool
     {
 
 	$icount = count($ivalues);
@@ -229,6 +225,8 @@ abstract class BulkDB
 	$statement = $this->preparedStatement;
 	$statement->execute($this->ibuffer);
 
+	$result = null;
+
 	if ((!empty($this->fstyle)) && (empty($this->sstyle))) {
 	    $result = $statement->fetchAll(constant($this->fstyle));
 	} elseif ((!empty($this->fstyle)) && (!empty($this->sstyle))) {
@@ -248,7 +246,7 @@ abstract class BulkDB
 
     }
 
-    public function queuearray(array $ivalues = [])
+    public function queuearray(array $ivalues = []): array|bool
     {
 
 	$icount = count($ivalues);
@@ -271,6 +269,8 @@ abstract class BulkDB
 	$statement = $this->preparedStatement;
 	$statement->execute($this->ibuffer);
 
+	$result = null;
+
 	if ((!empty($this->fstyle)) && (empty($this->sstyle))) {
 	    $result = $statement->fetchAll(constant($this->fstyle));
 	} elseif ((!empty($this->fstyle)) && (!empty($this->sstyle))) {
@@ -290,17 +290,19 @@ abstract class BulkDB
 
     }
 
-    public function flush()
+    public function flush(): ?array
     {
 
 	if ($this->ibufferSize === 0) {
-	    return;
+	    return null;
 	}
 
 	$query = $this->getQuery($this->ibufferSize);
 	$statement = $this->pdo->prepare($query);
 	$statement->execute($this->ibuffer);
 
+	$result = null;
+
 	if ((!empty($this->fstyle)) && (empty($this->sstyle))) {
 	    $result = $statement->fetchAll(constant($this->fstyle));
 	} elseif ((!empty($this->fstyle)) && (!empty($this->sstyle))) {
@@ -315,6 +317,8 @@ abstract class BulkDB
 	if (!empty($result)) {
 	    return $result;
 	}
+
+	return null;
 
     }
 
@@ -374,19 +378,18 @@ abstract class BulkDB
     protected function addQuotes(string $field): string
     {
 
-	$escapeSymbol = '';
-
-	if (preg_match('#PSL#', $this->ccl)) {
-	    $escapeSymbol = '"';
-	}
-
-	if (strpos($field, ':IS_RAW') !== false) {
+	if (str_contains($field, ':IS_RAW')) {
 	    return str_replace(':IS_RAW', '', $field);
 	}
 
-	return "{$escapeSymbol}{$field}{$escapeSymbol}";
+	$q = $this->getQuoteChar();
+	$escaped = str_replace($q, $q . $q, $field);
+
+	return $q . $escaped . $q;
 
     }
+
+    abstract protected function getQuoteChar(): string;
 
     abstract protected function getQuery(int $numRecords) : string;
 

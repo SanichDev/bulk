@@ -7,6 +7,11 @@ namespace PDOBulk\Db;
 class MSLDel extends BulkDB
 {
 
+    protected function getQuoteChar(): string
+    {
+	return '`';
+    }
+
     protected function getQuery(int $numRecords) : string
     {
 
@@ -21,19 +26,11 @@ class MSLDel extends BulkDB
 	$where = '(' . implode(' AND ', $parts) . ')';
 
 	$query = 'DELETE FROM ' . $this->table . ' WHERE ' . $where;
-
-	if (empty($rfields)) {
-
-	    $endquery = '';
-
-	} elseif (!empty($rfields)) {
-
-	    $endquery = ' RETURNING ' . $rfields . '';
-
-	}
-
 	$query .= str_repeat(' OR ' . $where, $numRecords - 1);
-	$query = ''. $query . '' . $endquery . '';
+
+	if (!empty($rfields)) {
+	    $query .= ' RETURNING ' . $rfields;
+	}
 
 	return $query;
 
