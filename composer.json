@@ -1,23 +1,26 @@
 {
     "name": "eltaline/bulk",
     "description": "PDO Bulk Library",
-    "homepage": "https://github.com/eltaline/bulk",
+    "homepage": "https://github.com/SanichDev/bulk",
     "type": "library",
     "license": "MIT",
     "support": {
-        "issues": "https://github.com/eltaline/bulk/issues",
-        "source": "https://github.com/eltaline/bulk"
+        "issues": "https://github.com/SanichDev/bulk/issues",
+        "source": "https://github.com/SanichDev/bulk"
     },
     "repositories": [
         {
-            "type":"package",
+            "type": "package",
             "package": {
                 "name": "eltaline/bulk",
-                "version":"master",
+                "version": "1.3.1",
                 "source": {
-                    "url": "https://github.com/eltaline/bulk.git",
+                    "url": "https://github.com/SanichDev/bulk.git",
                     "type": "git",
-                    "reference":"master"
+                    "reference": "1.3.1"
+                },
+                "autoload": {
+                    "psr-4": { "PDOBulk\\Db\\": "src/" }
                 }
             }
         }
